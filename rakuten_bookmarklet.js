@@ -85,6 +85,17 @@
       var pt=0;
       var ptm=ptTxt.replace(/,/g,'').match(/([0-9]+)\s*ポイント/);
       if(ptm){pt=parseInt(ptm[1],10);}
+      var ptMul='';
+      var mulSrc=ptTxt||(c.innerText||'');
+      var mulMs=mulSrc.match(/([0-9]+(?:\.[0-9]+)?)\s*倍/g);
+      if(mulMs&&mulMs.length){
+        var mulSum=0;
+        for(var mi=0;mi<mulMs.length;mi++){
+          var mv=parseFloat(mulMs[mi]);
+          if(!isNaN(mv)){mulSum+=mv;}
+        }
+        if(mulSum>0){ptMul=(Math.round(mulSum*10)/10).toString().replace(/\.0$/,'')+'倍';}
+      }
 
       var stEl=c.querySelector('.merchant, [class*="merchant"]');
       var store=stEl?(stEl.innerText||'').replace(/\s+/g,' ').trim():'';
@@ -111,6 +122,7 @@
         ship:ship,
         shipTxt:shipTxt,
         pt:pt,
+        ptMul:ptMul,
         net:net,
         qty:q.qty,
         unit:q.unit,
@@ -160,7 +172,7 @@
   m.innerHTML=
     '<div id="rkt-unit-box">'+
       '<div id="rkt-unit-head">'+
-        '<div id="rkt-unit-title">楽天市場 単価一覧 v1.7 ('+items.length+'件)</div>'+
+        '<div id="rkt-unit-title">楽天市場 単価一覧 v1.9 ('+items.length+'件)</div>'+
         '<button type="button" id="rkt-close" class="rkt-btn">閉じる</button>'+
       '</div>'+
       '<div id="rkt-unit-ctrl">'+
@@ -238,7 +250,7 @@
     }
 
     var titleEl=document.getElementById('rkt-unit-title');
-    if(titleEl){titleEl.textContent='楽天市場 単価一覧 v1.7 ('+arr.length+'/'+items.length+'件)';}
+    if(titleEl){titleEl.textContent='楽天市場 単価一覧 v1.9 ('+arr.length+'/'+items.length+'件)';}
 
     var h='<table class="rkt-tbl"><thead><tr>'+
       '<th>1個 / 1個(実質)</th><th>数量</th><th>商品価格 / 実質価格</th><th>商品名・ショップ</th><th></th>'+
@@ -250,7 +262,7 @@
       h+='<tr>'+
         '<td><div class="rkt-u">実質 '+nu+'円/'+esc(it.unit)+'</div><div class="rkt-sub">1個 '+u+'円</div></td>'+
         '<td><input type="number" min="1" class="rkt-qty-in" data-idx="'+it.idx+'" value="'+it.qty+'"><div class="rkt-sub">'+esc(it.rule)+'</div></td>'+
-        '<td><div><b>実質 '+it.net.toLocaleString()+'円</b></div><div class="rkt-sub">商品 '+it.price.toLocaleString()+'円 / '+esc(it.shipTxt)+(it.pt?' / -'+it.pt+'pt':'')+'</div></td>'+
+        '<td><div><b>実質 '+it.net.toLocaleString()+'円</b></div><div class="rkt-sub">商品 '+it.price.toLocaleString()+'円 / '+esc(it.shipTxt)+(it.pt?' / '+(it.ptMul?it.ptMul+' ':'')+'(-'+it.pt+'pt)':'')+'</div></td>'+
         '<td><div>'+esc(it.title)+'</div><div class="rkt-sub">'+esc(it.store)+'</div></td>'+
         '<td><a class="rkt-open" href="'+esc(it.href)+'" target="_blank" rel="noopener">開く</a></td>'+
       '</tr>';

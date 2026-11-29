@@ -81,6 +81,11 @@
         var ptm=(ptEl.innerText||'').replace(/,/g,'').match(/([0-9]+)/);
         if(ptm){pt=parseInt(ptm[1],10);}
       }
+      var ptPct=0;
+      var ptBlock=(ptEl&&ptEl.parentNode?ptEl.parentNode.innerText:'')||(c.innerText||'');
+      var pctM=ptBlock.replace(/,/g,'').match(/([0-9]+(?:\.[0-9]+)?)\s*%/);
+      if(pctM){ptPct=parseFloat(pctM[1]);}
+      else if(pt>0&&price>0){ptPct=Math.round(pt/price*1000)/10;}
 
       var stEl=c.querySelector('[class*="ShopName_shopName"]');
       var store=stEl?(stEl.innerText||'').replace(/\s+/g,' ').trim():'';
@@ -109,6 +114,7 @@
         ship:ship,
         shipTxt:shipTxt,
         pt:pt,
+        ptPct:ptPct,
         net:net,
         qty:q.qty,
         unit:q.unit,
@@ -158,7 +164,7 @@
   m.innerHTML=
     '<div id="wow-unit-box">'+
       '<div id="wow-unit-head">'+
-        '<div id="wow-unit-title">au PAY マーケット 単価一覧 v1.7 ('+items.length+'件)</div>'+
+        '<div id="wow-unit-title">au PAY マーケット 単価一覧 v1.9 ('+items.length+'件)</div>'+
         '<button type="button" id="wow-close" class="wow-btn">閉じる</button>'+
       '</div>'+
       '<div id="wow-unit-ctrl">'+
@@ -235,7 +241,7 @@
       arr.sort(function(a,b){return d*(a.idx-b.idx);});
     }
     var titleEl=document.getElementById('wow-unit-title');
-    if(titleEl){titleEl.textContent='au PAY マーケット 単価一覧 v1.7 ('+arr.length+'/'+items.length+'件)';}
+    if(titleEl){titleEl.textContent='au PAY マーケット 単価一覧 v1.9 ('+arr.length+'/'+items.length+'件)';}
 
     var h='<table class="wow-tbl"><thead><tr>'+
       '<th>1個 / 1個(実質)</th><th>数量</th><th>商品価格 / 実質価格</th><th>商品名・ショップ</th><th></th>'+
@@ -247,7 +253,7 @@
       h+='<tr>'+
         '<td><div class="wow-u">実質 '+nu+'円/'+esc(it.unit)+'</div><div class="wow-sub">1個 '+u+'円</div></td>'+
         '<td><input type="number" min="1" class="wow-qty-in" data-idx="'+it.idx+'" value="'+it.qty+'"><div class="wow-sub">'+esc(it.rule)+'</div></td>'+
-        '<td><div><b>実質 '+it.net.toLocaleString()+'円</b></div><div class="wow-sub">商品 '+it.price.toLocaleString()+'円 / '+esc(it.shipTxt)+(it.pt?' / -'+it.pt+'pt':'')+'</div></td>'+
+        '<td><div><b>実質 '+it.net.toLocaleString()+'円</b></div><div class="wow-sub">商品 '+it.price.toLocaleString()+'円 / '+esc(it.shipTxt)+(it.pt?' / '+(it.ptPct?it.ptPct+'% ':'')+'(-'+it.pt+'pt)':'')+'</div></td>'+
         '<td><div>'+esc(it.title)+'</div><div class="wow-sub">'+esc(it.store)+'</div></td>'+
         '<td><a class="wow-open" href="'+esc(it.href)+'" target="_blank" rel="noopener">開く</a></td>'+
         '</tr>';
