@@ -79,20 +79,21 @@
           if(sm){ship=parseInt(sm[1],10);}
         }
 
+        var cardHalf=toHalf(c.innerText||'');
         var ptEl=c.querySelector('[class*="SearchResultItem__point"]');
         var ptTxt=ptEl?(ptEl.innerText||'').replace(/\s+/g,' ').trim():'';
         var pt=0;
-        var ptm=ptTxt.replace(/,/g,'').match(/([0-9]+)\s*pt/i);
+        var ptm=toHalf(ptTxt).replace(/,/g,'').match(/([0-9]+)\s*pt/i)||cardHalf.replace(/,/g,'').match(/([0-9]+)\s*pt/i);
         if(ptm){pt=parseInt(ptm[1],10);}
 
         var stEl=c.querySelector('[class*="SearchResultItem__store"]');
         var store=stEl?(stEl.innerText||'').replace(/\s+/g,' ').trim():'';
 
-        var cardHalf=toHalf(c.innerText||'');
         var ptPct=0;
-        var pctM=toHalf(ptTxt).replace(/,/g,'').match(/([0-9]+(?:\.[0-9]+)?)\s*%\s*\(\s*[0-9]+\s*pt/i)||cardHalf.replace(/,/g,'').match(/([0-9]+(?:\.[0-9]+)?)\s*%\s*\(\s*[0-9]+\s*pt/i);
+        var pctM=toHalf(ptTxt).replace(/,/g,'').match(/([0-9]+(?:\.[0-9]+)?)\s*%\s*\(\s*[0-9]+\s*pt/i)||cardHalf.replace(/,/g,'').match(/([0-9]+(?:\.[0-9]+)?)\s*%\s*\(\s*[0-9]+\s*pt/i)||toHalf(ptTxt).replace(/,/g,'').match(/([0-9]+(?:\.[0-9]+)?)\s*%(?!\s*OFF)/i);
         if(pctM){ptPct=parseFloat(pctM[1]);}
         else if(pt>0&&price>0){ptPct=Math.round(pt/price*1000)/10;}
+        if(pt===0&&ptPct>0&&price>0){pt=Math.round(price*ptPct/100);}
         var freeOver=Infinity;
         var freeOverTxt='';
         if(ship===0&&/無料/.test(shipTxt)){
@@ -172,6 +173,7 @@
       var pctM2=card2Half.replace(/,/g,'').match(/([0-9]+(?:\.[0-9]+)?)\s*%\s*\(\s*[0-9]+\s*pt/i);
       if(pctM2){ptPct2=parseFloat(pctM2[1]);}
       else if(pt2>0&&price2>0){ptPct2=Math.round(pt2/price2*1000)/10;}
+      if(pt2===0&&ptPct2>0&&price2>0){pt2=Math.round(price2*ptPct2/100);}
       var freeOver2=Infinity;
       var freeOverTxt2='';
       if(ship2===0&&/送料無料/.test(card2Half)&&!/円以上(?:購入)?で?送料無料/.test(card2Half)){
@@ -231,7 +233,7 @@
   m.innerHTML=
     '<div id="ysh-unit-box">'+
       '<div id="ysh-unit-head">'+
-        '<div id="ysh-unit-title">Yahoo!ショッピング 単価一覧 v1.9 ('+items.length+'件)</div>'+
+        '<div id="ysh-unit-title">Yahoo!ショッピング 単価一覧 v1.10 ('+items.length+'件)</div>'+
         '<button type="button" id="ysh-close" class="ysh-btn">閉じる</button>'+
       '</div>'+
       '<div id="ysh-unit-ctrl">'+
@@ -316,7 +318,7 @@
     }
 
     var titleEl=document.getElementById('ysh-unit-title');
-    if(titleEl){titleEl.textContent='Yahoo!ショッピング 単価一覧 v1.9 ('+arr.length+'/'+items.length+'件)';}
+    if(titleEl){titleEl.textContent='Yahoo!ショッピング 単価一覧 v1.10 ('+arr.length+'/'+items.length+'件)';}
 
     var h='<table class="ysh-tbl"><thead><tr>'+
       '<th>1個 / 1個(実質)</th><th>数量</th><th>商品価格 / 実質価格</th><th>商品名・ストア</th><th></th>'+
@@ -328,7 +330,7 @@
       h+='<tr>'+
         '<td><div class="ysh-u">実質 '+nu+'円/'+esc(it.unit)+'</div><div class="ysh-sub">1個 '+u+'円</div></td>'+
         '<td><input type="number" min="1" class="ysh-qty-in" data-idx="'+it.idx+'" value="'+it.qty+'"><div class="ysh-sub">'+esc(it.rule)+'</div></td>'+
-        '<td><div><b>実質 '+it.net.toLocaleString()+'円</b></div><div class="ysh-sub">商品 '+it.price.toLocaleString()+'円 / '+esc(it.shipTxt)+(it.freeOverTxt?' / '+esc(it.freeOverTxt):'')+(it.pt?' / '+(it.ptPct?it.ptPct+'% ':'')+'(-'+it.pt+'pt)':'')+'</div></td>'+
+        '<td><div><b>実質 '+it.net.toLocaleString()+'円</b></div><div class="ysh-sub">商品 '+it.price.toLocaleString()+'円 / '+esc(it.shipTxt)+(it.freeOverTxt?' / '+esc(it.freeOverTxt):'')+((it.ptPct||it.pt)?' / '+(it.ptPct?it.ptPct+'%':'')+(it.pt?(it.ptPct?' ':'')+'(-'+it.pt+'pt)':''):'')+'</div></td>'+
         '<td><div>'+esc(it.title)+'</div><div class="ysh-sub">'+esc(it.store)+'</div></td>'+
         '<td><a class="ysh-open" href="'+esc(it.href)+'" target="_blank" rel="noopener">開く</a></td>'+
       '</tr>';
