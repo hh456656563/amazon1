@@ -263,9 +263,42 @@
     .save-banner.err { background: var(--err-bg); color: var(--err-text); border-color: var(--err-border); }
     .save-banner.pending { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
     .save-banner button { margin-left: 8px; padding: 4px 10px; font-size: 13px; }
+    .cal-nav {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 8px;
+    }
+    .cal-nav .cal-year { font-size: 16px; font-weight: 700; }
+    .cal-nav button { padding: 6px 12px; font-size: 14px; }
+    .cal-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    }
+    @media (max-width: 480px) {
+      .cal-grid { grid-template-columns: repeat(3, 1fr); }
+    }
+    .cal-tile {
+      background: var(--input-bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 10px;
+      padding: 8px; text-align: left; font-weight: 400;
+      display: flex; flex-direction: column; gap: 2px; min-height: 74px;
+    }
+    .cal-tile:hover { background: var(--input-bg); border-color: var(--accent); }
+    .cal-tile .cal-m { font-size: 15px; font-weight: 700; }
+    .cal-tile .cal-bal { font-size: 12px; font-variant-numeric: tabular-nums; }
+    .cal-tile .cal-exp { font-size: 11px; color: var(--muted); }
+    .cal-tile.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .cal-tile.active .cal-exp { color: #e0f2f1; }
+    .cal-tile.today { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+    .cal-tile .cal-empty { font-size: 11px; color: var(--muted); }
+    .cal-tile.active .cal-empty { color: #e0f2f1; }
   </style>
 </head>
 <body>
+<div id="syncOverlay" style="display:none; position:fixed; inset:0; background:var(--bg); z-index:9998; align-items:center; justify-content:center; padding:16px;">
+  <div class="card" style="max-width:380px; width:100%; text-align:center;">
+    <div style="font-size:18px; font-weight:700; margin-bottom:6px;">☁️ 同期中...</div>
+    <div class="small">スプレッドシートと完全同期しています</div>
+  </div>
+</div>
 <div id="loginOverlay" style="display:none; position:fixed; inset:0; background:var(--bg); z-index:9999; align-items:center; justify-content:center; padding:16px;">
   <div class="card" style="max-width:380px; width:100%;">
     <h2 style="font-size:18px; margin-bottom:8px;">🔐 ログイン（残高・明細管理）</h2>
@@ -280,7 +313,7 @@
 </div>
 <div class="container">
   <header>
-    <h1>🧾 月末 残高・明細管理 <span style="font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--input-bg); border:1px solid var(--border); color:var(--muted);">v1.6</span></h1>
+    <h1>🧾 月末 残高・明細管理 <span style="font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--input-bg); border:1px solid var(--border); color:var(--muted);">v1.7</span></h1>
     <div class="btn-row">
       <button class="secondary" onclick="syncFromGas(false)" id="btnGasLoad" style="display:none;">☁️ 読込</button>
       <button class="secondary" onclick="logoutLock()" id="btnLogout" style="display:none;">🔒 ロック</button>
@@ -302,8 +335,13 @@
           <button onclick="saveCurrentMonth()" id="btnSaveMonth">この月を保存</button>
         </h2>
         <div class="field">
-          <label>保存済みの月</label>
-          <div id="monthChips" class="month-list"></div>
+          <label>年間カレンダー（タップでその月を開く）</label>
+          <div class="cal-nav">
+            <button class="secondary" type="button" onclick="changeCalYear(-1)">◀</button>
+            <span class="cal-year" id="calYearLabel"></span>
+            <button class="secondary" type="button" onclick="changeCalYear(1)">▶</button>
+          </div>
+          <div id="yearCalendar" class="cal-grid"></div>
         </div>
         <div class="row">
           <div>
@@ -492,6 +530,7 @@ const FALLBACK_MODELS = [
   'gemini-2.5-flash'
 ];
 
+let calendarYear = new Date().getFullYear();
 let gasHasApiKey = false;
 let gasCachedApiKey = '';
 let autoSaveTimer = null;
@@ -530,7 +569,7 @@ async function submitLogin() {
     document.getElementById('btnGasLoad').style.display = 'inline-block';
     document.getElementById('btnLogout').style.display = 'inline-block';
     document.getElementById('loginOverlay').style.display = 'none';
-    syncFromGas(false);
+    syncFromGas(false, true);
   } catch {
     errEl.textContent = 'パスワードが違います';
   }
@@ -692,7 +731,7 @@ async function init() {
   renderMonthChips();
 
   if (savedGas) {
-    syncFromGas(false);
+    syncFromGas(false, true);
   }
 
   const dz = document.getElementById('dropZone');
@@ -705,8 +744,24 @@ async function init() {
   });
 }
 
-async function syncFromGas(showAlert) {
+function showSyncOverlay(on) {
+  document.getElementById('syncOverlay').style.display = on ? 'flex' : 'none';
+}
+
+function setSyncError(msg) {
+  const el = document.getElementById('saveStatus');
+  el.style.display = 'block';
+  el.className = 'save-banner err';
+  el.textContent = `⚠️ 同期できていません（端末のデータを表示中）: ${msg} `;
+  const b = document.createElement('button');
+  b.textContent = '再同期';
+  b.onclick = () => syncFromGas(true);
+  el.appendChild(b);
+}
+
+async function syncFromGas(showAlert, isInitial) {
   const statusEl = document.getElementById('gasStatus');
+  if (isInitial) showSyncOverlay(true);
   try {
     statusEl.textContent = 'スプレッドシートと同期中...';
     const res = await callGas({ action: 'loadAll' });
@@ -717,27 +772,59 @@ async function syncFromGas(showAlert) {
       saveApiSettings(true);
     }
     updateGasKeyHint();
+    let uploadFailed = [];
     if (res.months && typeof res.months === 'object') {
-      const cur = getSavedMonths();
-      const { merged, localNewer } = mergeMonthsByNewest(cur, res.months);
+      // 完全同期: シート側を正とする。端末にだけある月はシートへ上げる
+      const local = getSavedMonths();
+      const merged = {};
+      for (const ym of Object.keys(res.months)) {
+        if (!isEmptyMonthData(res.months[ym])) merged[ym] = res.months[ym];
+      }
+      const uploads = [];
+      for (const ym of Object.keys(local)) {
+        if (!(ym in merged) && !isEmptyMonthData(local[ym])) {
+          merged[ym] = local[ym];
+          uploads.push(ym);
+        }
+      }
       setSavedMonths(merged);
-      const ym = document.getElementById('targetMonth').value;
+      for (const ym of uploads) {
+        try { await callGas({ action: 'saveMonth', data: merged[ym] }); }
+        catch { uploadFailed.push(ym); }
+      }
+      // 開く月: 起動時は今月、それ以外は表示中の月
+      const now = new Date();
+      const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+      const ym = isInitial ? currentYm : document.getElementById('targetMonth').value;
+      document.getElementById('targetMonth').value = ym;
+      calendarYear = Number(ym.split('-')[0]) || calendarYear;
       if (merged[ym]) {
         loadMonth(ym);
       } else {
+        state = { month: ym, prevBalance: '', currBalance: '', extraExpense: 0, extraIncome: 0, memo: '', items: [] };
+        document.getElementById('prevBalance').value = '';
+        document.getElementById('currBalance').value = '';
+        document.getElementById('extraExpense').value = 0;
+        document.getElementById('extraIncome').value = 0;
+        document.getElementById('monthMemo').value = '';
         applyPrevMonthBalance(ym);
         renderAll();
       }
       renderMonthChips();
-      if (localNewer.includes(ym) && !isEmptyMonthData(merged[ym])) {
-        saveCurrentMonth(true);
+      if (uploadFailed.length) {
+        setSyncError(`端末のみの月をシートへ上げられませんでした: ${uploadFailed.join(', ')}`);
+      } else {
+        setSaveStatus('ok', `☁️ 同期済み (${ym})`);
       }
     }
     statusEl.textContent = `同期完了（保存月数: ${Object.keys(getSavedMonths()).length}ヶ月 / GAS側APIキー: ${gasHasApiKey ? '保存済み' : '未保存'}）`;
-    if (showAlert) alert('スプレッドシートから読み込みました');
+    if (showAlert) alert('スプレッドシートと同期しました');
   } catch (err) {
     statusEl.textContent = `同期エラー: ${err.message}`;
-    if (showAlert) alert(`読込エラー: ${err.message}`);
+    setSyncError(err.message);
+    if (showAlert) alert(`同期エラー: ${err.message}`);
+  } finally {
+    if (isInitial) showSyncOverlay(false);
   }
 }
 
@@ -816,6 +903,7 @@ function applyPrevMonthBalance(ym) {
 function onMonthChange() {
   const ym = document.getElementById('targetMonth').value;
   if (!ym) return;
+  calendarYear = Number(ym.split('-')[0]) || calendarYear;
   const months = getSavedMonths();
   if (months[ym]) {
     loadMonth(ym);
@@ -837,6 +925,7 @@ function loadMonth(ym) {
   const d = months[ym];
   if (!d) return;
   isLoadingMonth = true;
+  calendarYear = Number(ym.split('-')[0]) || calendarYear;
   state = JSON.parse(JSON.stringify(d));
   document.getElementById('targetMonth').value = ym;
   document.getElementById('prevBalance').value = d.prevBalance ?? '';
@@ -923,17 +1012,44 @@ function syncInputsToState() {
 }
 
 function renderMonthChips() {
-  const wrap = document.getElementById('monthChips');
+  const wrap = document.getElementById('yearCalendar');
+  if (!wrap) return;
   const months = getSavedMonths();
-  const keys = Object.keys(months).filter(k => !isEmptyMonthData(months[k])).sort().reverse();
   const cur = document.getElementById('targetMonth').value;
-  if (keys.length === 0) {
-    wrap.innerHTML = '<span class="small">まだ保存された月はありません</span>';
-    return;
+  document.getElementById('calYearLabel').textContent = `${calendarYear}年`;
+  const now = new Date();
+  const todayYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  let html = '';
+  for (let m = 1; m <= 12; m++) {
+    const ym = `${calendarYear}-${String(m).padStart(2, '0')}`;
+    const d = months[ym];
+    const has = d && !isEmptyMonthData(d);
+    let inner = `<span class="cal-m">${m}月</span>`;
+    if (has) {
+      const bal = d.currBalance === '' || d.currBalance == null ? '—' : Number(d.currBalance).toLocaleString('ja-JP') + '円';
+      let exp = 0;
+      for (const it of (d.items || [])) if (Number(it.amount) < 0) exp += Math.abs(Number(it.amount));
+      inner += `<span class="cal-bal">残高 ${bal}</span>`;
+      inner += `<span class="cal-exp">支出 ${exp.toLocaleString('ja-JP')}円 / ${(d.items || []).length}件</span>`;
+    } else {
+      inner += `<span class="cal-empty">未入力</span>`;
+    }
+    const cls = 'cal-tile' + (ym === cur ? ' active' : '') + (ym === todayYm ? ' today' : '');
+    html += `<button type="button" class="${cls}" onclick="openMonth('${ym}')">${inner}</button>`;
   }
-  wrap.innerHTML = keys.map(k =>
-    `<button type="button" class="month-chip ${k === cur ? 'active' : ''}" onclick="loadMonth('${k}')">${k}</button>`
-  ).join('');
+  wrap.innerHTML = html;
+}
+
+function changeCalYear(delta) {
+  calendarYear += delta;
+  renderMonthChips();
+}
+
+function openMonth(ym) {
+  const input = document.getElementById('targetMonth');
+  if (input.value === ym) return;
+  input.value = ym;
+  onMonthChange();
 }
 
 function fmt(n) {
