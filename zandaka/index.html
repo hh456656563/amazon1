@@ -267,9 +267,10 @@
 </div>
 <div class="container">
   <header>
-    <h1>🧾 月末 残高・明細管理 <span style="font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--input-bg); border:1px solid var(--border); color:var(--muted);">v1.4</span></h1>
+    <h1>🧾 月末 残高・明細管理 <span style="font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--input-bg); border:1px solid var(--border); color:var(--muted);">v1.5</span></h1>
     <div class="btn-row">
       <button class="secondary" onclick="syncFromGas(false)" id="btnGasLoad" style="display:none;">☁️ 読込</button>
+      <button class="secondary" onclick="logoutLock()" id="btnLogout" style="display:none;">🔒 ロック</button>
       <button class="secondary" onclick="exportJSON()">JSON保存</button>
       <button class="secondary" onclick="exportCSV()">CSV出力</button>
       <label style="margin:0; display:inline-block;">
@@ -467,7 +468,7 @@
 </div>
 
 <script>
-const EMBEDDED_GAS_TOKEN = '';
+const EMBEDDED_GAS_TOKEN = 'ENC1:8MjBxtI_sUWeglCpF1qG79V0wJM-iHZ1yu5zkRPs8cM981jnmOeplRBwYd4H3if3WQ9e0l1JbwQiBGhi3bma6UjmhebdmoHjFYyEaAkc02CN0YPowv3QO0_GPTnUNUde_TCuSUT2QJcEA5NavdKGPY2eDXIDSITVq0ZFBonhzhzlzWpHSv9pgFhsJY33DrinIeCkPlo8pUlX3fQzVyU';
 const STORAGE_MONTHS = 'zandaka1_months_v1';
 const STORAGE_API = 'zandaka1_api_v1';
 const STORAGE_GAS = 'zandaka1_gas_v1';
@@ -514,11 +515,22 @@ async function submitLogin() {
     localStorage.setItem(STORAGE_GAS, gasUrl);
     document.getElementById('gasUrl').value = gasUrl;
     document.getElementById('btnGasLoad').style.display = 'inline-block';
+    document.getElementById('btnLogout').style.display = 'inline-block';
     document.getElementById('loginOverlay').style.display = 'none';
     syncFromGas(false);
   } catch {
     errEl.textContent = 'パスワードが違います';
   }
+}
+
+function logoutLock() {
+  localStorage.removeItem(STORAGE_GAS);
+  localStorage.removeItem(STORAGE_API);
+  gasCachedApiKey = '';
+  document.getElementById('apiKey').value = '';
+  document.getElementById('gasUrl').value = '';
+  document.getElementById('loginPassword').value = '';
+  document.getElementById('loginOverlay').style.display = 'flex';
 }
 
 let state = {
@@ -579,6 +591,7 @@ async function init() {
   if (savedGas) {
     document.getElementById('gasUrl').value = savedGas;
     document.getElementById('btnGasLoad').style.display = 'inline-block';
+    if (EMBEDDED_GAS_TOKEN) document.getElementById('btnLogout').style.display = 'inline-block';
   } else if (EMBEDDED_GAS_TOKEN) {
     document.getElementById('loginOverlay').style.display = 'flex';
   }
