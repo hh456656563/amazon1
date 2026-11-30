@@ -250,6 +250,19 @@
       border-radius: 6px;
     }
     .del-btn:hover { color: #dc2626; border-color: #dc2626; background: transparent; }
+    .save-banner {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 14px;
+      font-weight: 600;
+      background: var(--input-bg);
+    }
+    .save-banner.ok { background: var(--ok-bg); color: var(--ok-text); border-color: var(--ok-border); }
+    .save-banner.err { background: var(--err-bg); color: var(--err-text); border-color: var(--err-border); }
+    .save-banner.pending { background: var(--warn-bg); color: var(--warn-text); border-color: var(--warn-border); }
+    .save-banner button { margin-left: 8px; padding: 4px 10px; font-size: 13px; }
   </style>
 </head>
 <body>
@@ -267,7 +280,7 @@
 </div>
 <div class="container">
   <header>
-    <h1>🧾 月末 残高・明細管理 <span style="font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--input-bg); border:1px solid var(--border); color:var(--muted);">v1.5</span></h1>
+    <h1>🧾 月末 残高・明細管理 <span style="font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--input-bg); border:1px solid var(--border); color:var(--muted);">v1.6</span></h1>
     <div class="btn-row">
       <button class="secondary" onclick="syncFromGas(false)" id="btnGasLoad" style="display:none;">☁️ 読込</button>
       <button class="secondary" onclick="logoutLock()" id="btnLogout" style="display:none;">🔒 ロック</button>
@@ -322,7 +335,7 @@
             <input type="text" id="monthMemo" placeholder="例: 520は還元利用分" oninput="autoSaveDraft()" />
           </div>
         </div>
-        <div id="saveStatus" class="small"></div>
+        <div id="saveStatus" class="save-banner" style="display:none;"></div>
       </div>
 
       <div class="card">
@@ -552,6 +565,57 @@ function setSavedMonths(obj) {
   localStorage.setItem(STORAGE_MONTHS, JSON.stringify(obj));
 }
 
+function isEmptyMonthData(d) {
+  if (!d) return true;
+  if (d.items && d.items.length) return false;
+  if (d.currBalance !== '' && d.currBalance != null) return false;
+  if (Number(d.extraExpense) || Number(d.extraIncome)) return false;
+  if ((d.memo || '').trim()) return false;
+  return true;
+}
+
+function monthSavedAt(d) {
+  return d && Number(d.savedAt) ? Number(d.savedAt) : 0;
+}
+
+function mergeMonthsByNewest(local, remote) {
+  const merged = { ...(local || {}) };
+  const localNewer = [];
+  for (const ym of Object.keys(remote || {})) {
+    if (!(ym in merged) || monthSavedAt(remote[ym]) >= monthSavedAt(merged[ym])) {
+      merged[ym] = remote[ym];
+    }
+  }
+  for (const ym of Object.keys(local || {})) {
+    if (remote && ym in remote && monthSavedAt(local[ym]) > monthSavedAt(remote[ym])) {
+      localNewer.push(ym);
+    }
+  }
+  for (const ym of Object.keys(merged)) {
+    if (isEmptyMonthData(merged[ym])) delete merged[ym];
+  }
+  return { merged, localNewer };
+}
+
+function setSaveStatus(kind, text) {
+  const el = document.getElementById('saveStatus');
+  if (!text) { el.style.display = 'none'; el.innerHTML = ''; return; }
+  el.style.display = 'block';
+  el.className = 'save-banner' + (kind ? ' ' + kind : '');
+  el.textContent = text;
+}
+
+function setSaveError(ym, msg) {
+  const el = document.getElementById('saveStatus');
+  el.style.display = 'block';
+  el.className = 'save-banner err';
+  el.textContent = `⚠️ ${ym} は端末のみ保存（スプレッドシート保存失敗: ${msg}） `;
+  const b = document.createElement('button');
+  b.textContent = '再試行';
+  b.onclick = () => saveCurrentMonth();
+  el.appendChild(b);
+}
+
 function getGasUrl() {
   return document.getElementById('gasUrl').value.trim();
 }
@@ -655,7 +719,7 @@ async function syncFromGas(showAlert) {
     updateGasKeyHint();
     if (res.months && typeof res.months === 'object') {
       const cur = getSavedMonths();
-      const merged = { ...cur, ...res.months };
+      const { merged, localNewer } = mergeMonthsByNewest(cur, res.months);
       setSavedMonths(merged);
       const ym = document.getElementById('targetMonth').value;
       if (merged[ym]) {
@@ -665,6 +729,9 @@ async function syncFromGas(showAlert) {
         renderAll();
       }
       renderMonthChips();
+      if (localNewer.includes(ym) && !isEmptyMonthData(merged[ym])) {
+        saveCurrentMonth(true);
+      }
     }
     statusEl.textContent = `同期完了（保存月数: ${Object.keys(getSavedMonths()).length}ヶ月 / GAS側APIキー: ${gasHasApiKey ? '保存済み' : '未保存'}）`;
     if (showAlert) alert('スプレッドシートから読み込みました');
@@ -787,17 +854,29 @@ function scheduleAutoSave(immediate) {
   const ym = document.getElementById('targetMonth').value;
   if (!ym) return;
   syncInputsToState();
+  if (isEmptyMonthData(state)) {
+    const months = getSavedMonths();
+    if (months[ym]) {
+      delete months[ym];
+      setSavedMonths(months);
+      renderMonthChips();
+      if (getGasUrl()) callGas({ action: 'deleteMonth', month: ym }).catch(() => {});
+    }
+    if (autoSaveTimer) clearTimeout(autoSaveTimer);
+    setSaveStatus('', '');
+    return;
+  }
+  state.savedAt = Date.now();
   const months = getSavedMonths();
   months[ym] = state;
   setSavedMonths(months);
   renderMonthChips();
 
-  const saveEl = document.getElementById('saveStatus');
   if (!getGasUrl()) {
-    saveEl.textContent = `✅ 自動保存済み (${ym})`;
+    setSaveStatus('ok', `✅ ${ym} を端末に保存しました（スプレッドシート未設定）`);
     return;
   }
-  saveEl.textContent = 'スプレッドシートへ自動保存待ち...';
+  setSaveStatus('pending', `☁️ ${ym} をスプレッドシートへ保存待ち...`);
   if (autoSaveTimer) clearTimeout(autoSaveTimer);
   autoSaveTimer = setTimeout(() => saveCurrentMonth(true), immediate ? 50 : 1200);
 }
@@ -806,23 +885,27 @@ async function saveCurrentMonth(isAuto) {
   const ym = document.getElementById('targetMonth').value;
   if (!ym) return isAuto ? null : alert('対象月を選んでください');
   syncInputsToState();
+  if (isEmptyMonthData(state)) {
+    if (!isAuto) alert('保存する内容がありません（明細・今月末残高などを入力してください）');
+    return;
+  }
+  state.savedAt = Date.now();
   const months = getSavedMonths();
   months[ym] = state;
   setSavedMonths(months);
   renderMonthChips();
 
-  const saveEl = document.getElementById('saveStatus');
   if (getGasUrl()) {
-    saveEl.textContent = 'スプレッドシートへ保存中...';
+    setSaveStatus('pending', `☁️ ${ym} をスプレッドシートへ保存中...`);
     try {
       await callGas({ action: 'saveMonth', data: state });
       const t = new Date().toTimeString().slice(0, 5);
-      saveEl.textContent = `✅ ${ym} をスプレッドシートに自動保存しました (${t})`;
+      setSaveStatus('ok', `✅ ${ym} をスプレッドシートに保存しました (${t})`);
     } catch (err) {
-      saveEl.textContent = `⚠️ 端末保存済み / GAS保存失敗: ${err.message}`;
+      setSaveError(ym, err.message);
     }
   } else {
-    saveEl.textContent = `✅ ${ym} を端末に保存しました`;
+    setSaveStatus('ok', `✅ ${ym} を端末に保存しました（スプレッドシート未設定）`);
   }
 }
 
@@ -842,7 +925,7 @@ function syncInputsToState() {
 function renderMonthChips() {
   const wrap = document.getElementById('monthChips');
   const months = getSavedMonths();
-  const keys = Object.keys(months).sort().reverse();
+  const keys = Object.keys(months).filter(k => !isEmptyMonthData(months[k])).sort().reverse();
   const cur = document.getElementById('targetMonth').value;
   if (keys.length === 0) {
     wrap.innerHTML = '<span class="small">まだ保存された月はありません</span>';
