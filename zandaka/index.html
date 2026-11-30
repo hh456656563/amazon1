@@ -86,7 +86,7 @@
     }
     @media (min-width: 860px) {
       .grid {
-        grid-template-columns: 380px 1fr;
+        grid-template-columns: 390px 1fr;
         align-items: start;
       }
     }
@@ -154,10 +154,6 @@
       border: 1px solid var(--border);
     }
     button.secondary:hover { background: var(--input-bg); }
-    button.danger {
-      background: #dc2626;
-      color: #fff;
-    }
     .btn-row {
       display: flex;
       flex-wrap: wrap;
@@ -219,15 +215,6 @@
       .neg { color: #f87171; }
       .pos { color: #34d399; }
     }
-    .pill {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      background: var(--input-bg);
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
     details summary {
       cursor: pointer;
       font-weight: 600;
@@ -270,6 +257,7 @@
   <header>
     <h1>🧾 月末 残高・明細管理</h1>
     <div class="btn-row">
+      <button class="secondary" onclick="syncFromGas(false)" id="btnGasLoad" style="display:none;">☁️ 読込</button>
       <button class="secondary" onclick="exportJSON()">JSON保存</button>
       <button class="secondary" onclick="exportCSV()">CSV出力</button>
       <label style="margin:0; display:inline-block;">
@@ -280,12 +268,12 @@
   </header>
 
   <div class="grid">
-    <!-- 左カラム：入力・突合・API設定 -->
+    <!-- 左カラム：入力・突合・API/GAS設定 -->
     <div>
       <div class="card">
         <h2>
           <span>📅 対象月と残高</span>
-          <button onclick="saveCurrentMonth()">この月を保存</button>
+          <button onclick="saveCurrentMonth()" id="btnSaveMonth">この月を保存</button>
         </h2>
         <div class="field">
           <label>保存済みの月</label>
@@ -321,6 +309,7 @@
             <input type="text" id="monthMemo" placeholder="例: 520は還元利用分" oninput="autoSaveDraft()" />
           </div>
         </div>
+        <div id="saveStatus" class="small"></div>
       </div>
 
       <div class="card">
@@ -350,18 +339,41 @@
       </div>
 
       <div class="card">
+        <details id="gasDetails">
+          <summary>☁️ スプレッドシート（GAS）永続保存</summary>
+          <div style="margin-top:12px;">
+            <div class="field">
+              <label>GAS ウェブアプリ URL</label>
+              <input type="url" id="gasUrl" placeholder="https://script.google.com/macros/s/.../exec" onchange="saveGasUrl()" />
+              <div class="small" style="margin-top:4px;">
+                設定すると「この月を保存」でスプレッドシートにも自動保存され、iPad で 7 日開かなくても消えません。
+              </div>
+            </div>
+            <div class="btn-row" style="margin-bottom:8px;">
+              <button class="secondary" type="button" onclick="syncFromGas(true)">スプレッドシートから読込</button>
+              <button class="secondary" type="button" onclick="copyShareUrl()">設定込みURLコピー</button>
+            </div>
+            <div id="gasStatus" class="small"></div>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
         <details id="apiDetails">
           <summary>🔑 無料 Gemini API 設定（スクショ自動読取用）</summary>
           <div style="margin-top:12px;">
             <div class="field">
-              <label>Gemini API キー（端末内のみに保存）</label>
+              <label>Gemini API キー（GAS保存 または 端末内保存）</label>
               <input type="password" id="apiKey" placeholder="AQ.Ab8... または AIza..." onchange="saveApiSettings()" />
-              <div class="small" style="margin-top:4px;">
-                Google AI Studio で無料取得できます。画像はブラウザから直接 Google へ送信されます。
+              <div class="small" id="gasKeyHint" style="margin-top:4px;">
+                Google AI Studio で無料取得できます。
               </div>
             </div>
+            <div class="btn-row" style="margin-bottom:10px;">
+              <button class="secondary" type="button" onclick="saveKeyToGas()">APIキーをGASに永続保存</button>
+            </div>
             <div class="field">
-              <label>使用モデル</label>
+              <label>使用モデル（混み合い時は自動で次へ切替）</label>
               <select id="modelSelect" onchange="onModelSelectChange()">
                 <option value="gemini-4-hydrogen">gemini-4-hydrogen（無料枠・高精度推奨）</option>
                 <option value="gemini-3.8-flash">gemini-3.8-flash（無料枠・高速）</option>
@@ -385,7 +397,7 @@
         <h2>📸 スクショ読取 ＆ テキスト貼付</h2>
         <div class="drop-zone" id="dropZone" onclick="document.getElementById('imgInput').click()">
           <div style="font-weight:600; margin-bottom:4px;">タップしてスクショを選択（複数枚OK）</div>
-          <div class="small">または画像をここにドロップ / 重複行は自動で除外します</div>
+          <div class="small">処理中は画面を開いたままお待ちください / 重複行は自動除外</div>
           <input type="file" id="imgInput" accept="image/*" multiple style="display:none" onchange="handleImages(this.files)" />
         </div>
         <div id="ocrStatus" class="small" style="margin-bottom:10px;"></div>
@@ -445,6 +457,15 @@
 <script>
 const STORAGE_MONTHS = 'zandaka1_months_v1';
 const STORAGE_API = 'zandaka1_api_v1';
+const STORAGE_GAS = 'zandaka1_gas_v1';
+const FALLBACK_MODELS = [
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-2.5-flash'
+];
+
+let gasHasApiKey = false;
 
 let state = {
   month: '',
@@ -453,7 +474,7 @@ let state = {
   extraExpense: 0,
   extraIncome: 0,
   memo: '',
-  items: [] // { date, title, amount }
+  items: []
 };
 
 function getSavedMonths() {
@@ -465,7 +486,47 @@ function setSavedMonths(obj) {
   localStorage.setItem(STORAGE_MONTHS, JSON.stringify(obj));
 }
 
-function init() {
+function getGasUrl() {
+  return document.getElementById('gasUrl').value.trim();
+}
+
+function saveGasUrl() {
+  const u = getGasUrl();
+  localStorage.setItem(STORAGE_GAS, u);
+  document.getElementById('btnGasLoad').style.display = u ? 'inline-block' : 'none';
+}
+
+async function callGas(payload) {
+  const url = getGasUrl();
+  if (!url) throw new Error('GAS URL が未設定です');
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(payload)
+  });
+  const text = await res.text();
+  let json;
+  try { json = JSON.parse(text); }
+  catch { throw new Error('GAS からの応答を解析できませんでした'); }
+  if (!json.ok) throw new Error(json.error || 'GAS エラー');
+  return json;
+}
+
+async function init() {
+  // Check hash #gas=...
+  if (location.hash && location.hash.includes('gas=')) {
+    const m = location.hash.match(/gas=([^&]+)/);
+    if (m) {
+      const decoded = decodeURIComponent(m[1]);
+      localStorage.setItem(STORAGE_GAS, decoded);
+    }
+  }
+  const savedGas = localStorage.getItem(STORAGE_GAS) || '';
+  if (savedGas) {
+    document.getElementById('gasUrl').value = savedGas;
+    document.getElementById('btnGasLoad').style.display = 'inline-block';
+  }
+
   // Load API settings
   try {
     const api = JSON.parse(localStorage.getItem(STORAGE_API) || '{}');
@@ -488,8 +549,7 @@ function init() {
   document.getElementById('targetMonth').value = ym;
 
   const months = getSavedMonths();
-  const keys = Object.keys(months).sort().reverse();
-  if (keys.length > 0 && months[ym]) {
+  if (months[ym]) {
     loadMonth(ym);
   } else {
     state.month = ym;
@@ -498,7 +558,10 @@ function init() {
   }
   renderMonthChips();
 
-  // Drag & Drop
+  if (savedGas) {
+    syncFromGas(false);
+  }
+
   const dz = document.getElementById('dropZone');
   dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('drag'); });
   dz.addEventListener('dragleave', () => dz.classList.remove('drag'));
@@ -506,6 +569,69 @@ function init() {
     e.preventDefault();
     dz.classList.remove('drag');
     if (e.dataTransfer.files?.length) handleImages(e.dataTransfer.files);
+  });
+}
+
+async function syncFromGas(showAlert) {
+  const statusEl = document.getElementById('gasStatus');
+  try {
+    statusEl.textContent = 'スプレッドシートと同期中...';
+    const res = await callGas({ action: 'loadAll' });
+    gasHasApiKey = !!res.hasApiKey;
+    updateGasKeyHint();
+    if (res.months && typeof res.months === 'object') {
+      const cur = getSavedMonths();
+      const merged = { ...cur, ...res.months };
+      setSavedMonths(merged);
+      const ym = document.getElementById('targetMonth').value;
+      if (merged[ym]) {
+        loadMonth(ym);
+      } else {
+        applyPrevMonthBalance(ym);
+        renderAll();
+      }
+      renderMonthChips();
+    }
+    statusEl.textContent = `同期完了（保存月数: ${Object.keys(getSavedMonths()).length}ヶ月 / GAS側APIキー: ${gasHasApiKey ? '保存済み' : '未保存'}）`;
+    if (showAlert) alert('スプレッドシートから読み込みました');
+  } catch (err) {
+    statusEl.textContent = `同期エラー: ${err.message}`;
+    if (showAlert) alert(`読込エラー: ${err.message}`);
+  }
+}
+
+function updateGasKeyHint() {
+  const hint = document.getElementById('gasKeyHint');
+  if (gasHasApiKey) {
+    hint.textContent = '✅ GAS 側に API キーが永続保存されています（この端末の入力欄が空でも読取できます）。';
+  } else {
+    hint.textContent = 'Google AI Studio で無料取得できます。GAS 連携時は「APIキーをGASに永続保存」がおすすめです。';
+  }
+}
+
+async function saveKeyToGas() {
+  const key = document.getElementById('apiKey').value.trim();
+  if (!key) return alert('先に API キーを入力してください');
+  if (!getGasUrl()) return alert('先に「☁️ スプレッドシート（GAS）永続保存」で GAS URL を設定してください');
+  try {
+    await callGas({ action: 'saveApiKey', apiKey: key });
+    gasHasApiKey = true;
+    updateGasKeyHint();
+    alert('API キーを GAS（スプレッドシート側）に保存しました');
+  } catch (err) {
+    alert(`GAS保存エラー: ${err.message}`);
+  }
+}
+
+function copyShareUrl() {
+  const u = getGasUrl();
+  if (!u) return alert('先に GAS URL を入力してください');
+  const base = location.href.split('#')[0];
+  const full = `${base}#gas=${encodeURIComponent(u)}`;
+  navigator.clipboard.writeText(full).then(() => {
+    alert('設定込み URL をコピーしました。iPad Safari でこの URL を開いてホーム画面に追加すると消えても自動復帰します。');
+  }).catch(() => {
+    prompt('以下の URL をコピーしてください', full);
   });
 }
 
@@ -573,7 +699,7 @@ function loadMonth(ym) {
   renderMonthChips();
 }
 
-function saveCurrentMonth() {
+async function saveCurrentMonth() {
   const ym = document.getElementById('targetMonth').value;
   if (!ym) return alert('対象月を選んでください');
   syncInputsToState();
@@ -581,7 +707,19 @@ function saveCurrentMonth() {
   months[ym] = state;
   setSavedMonths(months);
   renderMonthChips();
-  alert(`${ym} を保存しました`);
+
+  const saveEl = document.getElementById('saveStatus');
+  if (getGasUrl()) {
+    saveEl.textContent = 'スプレッドシートへ保存中...';
+    try {
+      await callGas({ action: 'saveMonth', data: state });
+      saveEl.textContent = `✅ ${ym} を端末とスプレッドシートに保存しました`;
+    } catch (err) {
+      saveEl.textContent = `⚠️ 端末には保存しましたが GAS 保存に失敗: ${err.message}`;
+    }
+  } else {
+    saveEl.textContent = `✅ ${ym} を端末に保存しました`;
+  }
 }
 
 function autoSaveDraft() {
@@ -647,7 +785,7 @@ function recalc() {
 
   const theory = prev + income + exIn - expense - exOut;
   const impliedTotalOut = prev + income + exIn - curr;
-  const diff = theory - curr; // +なら支出漏れ、-なら重複または入金漏れ
+  const diff = theory - curr;
 
   document.getElementById('kpiTheory').textContent = fmt(theory);
   document.getElementById('kpiImpliedExpense').textContent = fmt(impliedTotalOut);
@@ -670,7 +808,6 @@ function recalc() {
 function renderItems() {
   const tbody = document.getElementById('itemsBody');
   document.getElementById('itemCount').textContent = state.items.length;
-  // Sort by date desc
   const sorted = state.items.map((it, idx) => ({ ...it, _idx: idx }))
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
@@ -689,7 +826,6 @@ function renderItems() {
     }).join('');
   }
 
-  // Shop summary
   const map = new Map();
   for (const it of state.items) {
     if (it.amount < 0) {
@@ -746,7 +882,6 @@ function parseAndAddText(replaceAll) {
   const lines = raw.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const parsed = [];
   for (const line of lines) {
-    // Match date at start (e.g. 2026.11.22 or 2026/11/22 or 2026-11-22)
     const m = line.match(/^(\d{4}[./-]\d{1,2}[./-]\d{1,2})\s+(.+?)\s+([+-]?[\d,]+)\s*円?$/);
     if (m) {
       const date = m[1].replace(/[/-]/g, '.');
@@ -767,7 +902,6 @@ function parseAndAddText(replaceAll) {
   renderAll();
 }
 
-// 同一画像内の同一日・同店・同額は残し、別バッチ間の重複のみ除外
 function mergeItems(newItems) {
   const existingCounts = new Map();
   for (const it of state.items) {
@@ -832,14 +966,77 @@ async function resizeImageToBase64(file) {
   });
 }
 
+async function callGeminiDirectWithFallback(b64, prompt, preferredModel, apiKey, onModelTry) {
+  const models = [preferredModel, ...FALLBACK_MODELS.filter(m => m !== preferredModel)];
+  let lastErr = '';
+  for (const model of models) {
+    onModelTry(model);
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{
+          parts: [
+            { text: prompt },
+            { inline_data: { mime_type: 'image/jpeg', data: b64 } }
+          ]
+        }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              properties: {
+                date: { type: 'STRING' },
+                title: { type: 'STRING' },
+                amount: { type: 'INTEGER' }
+              },
+              required: ['date', 'title', 'amount']
+            }
+          },
+          maxOutputTokens: 8192,
+          temperature: 0
+        }
+      })
+    });
+    const json = await res.json();
+    if (res.ok) {
+      const cand = json?.candidates?.[0];
+      const parts = cand?.content?.parts || [];
+      let text = parts.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('').trim();
+      text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      try {
+        return { model, items: JSON.parse(text || '[]') };
+      } catch (parseErr) {
+        const lastBrace = text.lastIndexOf('}');
+        if (text.startsWith('[') && lastBrace > 0) {
+          return { model, items: JSON.parse(text.slice(0, lastBrace + 1) + ']') };
+        }
+        throw new Error(`${parseErr.message} (reason=${cand?.finishReason || 'unknown'})`);
+      }
+    }
+    const msg = json?.error?.message || `HTTP ${res.status}`;
+    lastErr = `${model}: ${msg}`;
+    const retryable = res.status === 429 || res.status === 503 || res.status === 500 ||
+      /high demand|overloaded|unavailable|quota|rate/i.test(msg);
+    if (!retryable) throw new Error(lastErr);
+    await new Promise(r => setTimeout(r, 800));
+  }
+  throw new Error(`全モデルで混み合い/エラー: ${lastErr}`);
+}
+
 async function handleImages(files) {
   if (!files || files.length === 0) return;
   const apiKey = document.getElementById('apiKey').value.trim();
-  if (!apiKey) {
+  const useGas = !!getGasUrl();
+  if (!apiKey && !(useGas && gasHasApiKey)) {
     document.getElementById('apiDetails').open = true;
     return alert('先に「無料 Gemini API 設定」に API キーを入力してください。');
   }
-  const model = getActiveModel();
+
+  const preferredModel = getActiveModel();
   const statusEl = document.getElementById('ocrStatus');
   let addedTotal = 0;
 
@@ -851,59 +1048,25 @@ async function handleImages(files) {
 - 1文字も要約・省略せず店名をそのまま書く。`;
 
   for (let i = 0; i < files.length; i++) {
-    statusEl.textContent = `解析中 (${i + 1} / ${files.length} 枚目) [${model}]...`;
     try {
       const b64 = await resizeImageToBase64(files[i]);
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { text: prompt },
-              { inline_data: { mime_type: 'image/jpeg', data: b64 } }
-            ]
-          }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: 'ARRAY',
-              items: {
-                type: 'OBJECT',
-                properties: {
-                  date: { type: 'STRING' },
-                  title: { type: 'STRING' },
-                  amount: { type: 'INTEGER' }
-                },
-                required: ['date', 'title', 'amount']
-              }
-            },
-            maxOutputTokens: 8192,
-            temperature: 0
-          }
-        })
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json?.error?.message || `HTTP ${res.status}`);
+      let result;
+      if (useGas) {
+        statusEl.textContent = `GAS経由で解析中 (${i + 1} / ${files.length} 枚目)...`;
+        result = await callGas({
+          action: 'ocr',
+          imageBase64: b64,
+          prompt,
+          model: preferredModel,
+          apiKey
+        });
+      } else {
+        result = await callGeminiDirectWithFallback(b64, prompt, preferredModel, apiKey, (m) => {
+          statusEl.textContent = `解析中 (${i + 1} / ${files.length} 枚目) [${m}]...`;
+        });
       }
-      const cand = json?.candidates?.[0];
-      const parts = cand?.content?.parts || [];
-      let text = parts.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('').trim();
-      text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
-      let arr;
-      try {
-        arr = JSON.parse(text || '[]');
-      } catch (parseErr) {
-        const lastBrace = text.lastIndexOf('}');
-        if (text.startsWith('[') && lastBrace > 0) {
-          arr = JSON.parse(text.slice(0, lastBrace + 1) + ']');
-        } else {
-          const reason = cand?.finishReason || 'unknown';
-          throw new Error(`${parseErr.message} (reason=${reason}, len=${text.length})`);
-        }
-      }
+
+      const arr = result.items;
       if (Array.isArray(arr)) {
         const cleaned = arr.filter(x => x && typeof x.amount === 'number' && x.title)
           .map(x => ({ date: String(x.date || ''), title: String(x.title).trim(), amount: Math.round(x.amount) }));
