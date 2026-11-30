@@ -7,8 +7,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="残高明細管理" />
   <title>月末 残高・明細管理</title>
-  <link rel="icon" href="favicon.ico?v=5" />
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=5" />
+  <link rel="icon" href="favicon.ico?v=6" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=6" />
   <style>
     :root {
       --bg: #f3f6f8;
@@ -253,9 +253,21 @@
   </style>
 </head>
 <body>
+<div id="loginOverlay" style="display:none; position:fixed; inset:0; background:var(--bg); z-index:9999; align-items:center; justify-content:center; padding:16px;">
+  <div class="card" style="max-width:380px; width:100%;">
+    <h2 style="font-size:18px; margin-bottom:8px;">🔐 ログイン（残高・明細管理）</h2>
+    <div class="small" style="margin-bottom:12px;">パスワードを入力するとスプレッドシートと API 設定を自動読み込みします。</div>
+    <div class="field">
+      <label>パスワード</label>
+      <input type="password" id="loginPassword" placeholder="パスワードを入力" onkeydown="if(event.key==='Enter')submitLogin()" />
+    </div>
+    <button style="width:100%;" onclick="submitLogin()">ログイン</button>
+    <div id="loginError" class="small" style="color:#dc2626; margin-top:8px;"></div>
+  </div>
+</div>
 <div class="container">
   <header>
-    <h1>🧾 月末 残高・明細管理 <span style="font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--input-bg); border:1px solid var(--border); color:var(--muted);">v1.3</span></h1>
+    <h1>🧾 月末 残高・明細管理 <span style="font-size:12px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--input-bg); border:1px solid var(--border); color:var(--muted);">v1.4</span></h1>
     <div class="btn-row">
       <button class="secondary" onclick="syncFromGas(false)" id="btnGasLoad" style="display:none;">☁️ 読込</button>
       <button class="secondary" onclick="exportJSON()">JSON保存</button>
@@ -455,6 +467,7 @@
 </div>
 
 <script>
+const EMBEDDED_GAS_TOKEN = '';
 const STORAGE_MONTHS = 'zandaka1_months_v1';
 const STORAGE_API = 'zandaka1_api_v1';
 const STORAGE_GAS = 'zandaka1_gas_v1';
@@ -469,6 +482,44 @@ let gasHasApiKey = false;
 let gasCachedApiKey = '';
 let autoSaveTimer = null;
 let isLoadingMonth = false;
+
+async function decryptEnc1Token(token, password) {
+  const b64 = token.slice(5).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((token.slice(5).length + 3) % 4);
+  const bin = atob(b64);
+  const raw = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) raw[i] = bin.charCodeAt(i);
+  const salt = raw.slice(0, 16);
+  const iv = raw.slice(16, 28);
+  const ct = raw.slice(28);
+  const baseKey = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: 200000, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    ['decrypt']
+  );
+  const ptBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+  return new TextDecoder().decode(ptBuf);
+}
+
+async function submitLogin() {
+  const pass = document.getElementById('loginPassword').value;
+  const errEl = document.getElementById('loginError');
+  errEl.textContent = '';
+  if (!pass) { errEl.textContent = 'パスワードを入力してください'; return; }
+  try {
+    const gasUrl = await decryptEnc1Token(EMBEDDED_GAS_TOKEN, pass);
+    if (!gasUrl.startsWith('http')) throw new Error('Invalid URL');
+    localStorage.setItem(STORAGE_GAS, gasUrl);
+    document.getElementById('gasUrl').value = gasUrl;
+    document.getElementById('btnGasLoad').style.display = 'inline-block';
+    document.getElementById('loginOverlay').style.display = 'none';
+    syncFromGas(false);
+  } catch {
+    errEl.textContent = 'パスワードが違います';
+  }
+}
 
 let state = {
   month: '',
@@ -528,6 +579,8 @@ async function init() {
   if (savedGas) {
     document.getElementById('gasUrl').value = savedGas;
     document.getElementById('btnGasLoad').style.display = 'inline-block';
+  } else if (EMBEDDED_GAS_TOKEN) {
+    document.getElementById('loginOverlay').style.display = 'flex';
   }
 
   // Load API settings
@@ -581,7 +634,11 @@ async function syncFromGas(showAlert) {
     statusEl.textContent = 'スプレッドシートと同期中...';
     const res = await callGas({ action: 'loadAll' });
     gasHasApiKey = !!res.hasApiKey;
-    if (res.apiKey) gasCachedApiKey = String(res.apiKey).trim();
+    if (res.apiKey) {
+      gasCachedApiKey = String(res.apiKey).trim();
+      document.getElementById('apiKey').value = gasCachedApiKey;
+      saveApiSettings(true);
+    }
     updateGasKeyHint();
     if (res.months && typeof res.months === 'object') {
       const cur = getSavedMonths();
@@ -639,11 +696,18 @@ function copyShareUrl() {
   });
 }
 
-function saveApiSettings() {
+function saveApiSettings(skipGasSync) {
   const key = document.getElementById('apiKey').value.trim();
   const sel = document.getElementById('modelSelect').value;
   const model = sel === 'custom' ? document.getElementById('customModel').value.trim() : sel;
   localStorage.setItem(STORAGE_API, JSON.stringify({ key, model: model || 'gemini-3.8-flash' }));
+  if (!skipGasSync && key && getGasUrl() && key !== gasCachedApiKey) {
+    callGas({ action: 'saveApiKey', apiKey: key }).then(() => {
+      gasHasApiKey = true;
+      gasCachedApiKey = key;
+      updateGasKeyHint();
+    }).catch(() => {});
+  }
 }
 
 function onModelSelectChange() {

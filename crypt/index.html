@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="暗号化ツール" />
+  <title>ローカル暗号化ツール v1.0</title>
+  <link rel="icon" href="favicon.ico?v=1" />
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=1" />
+  <style>
+    :root {
+      --bg: #f3f6f8;
+      --card: #ffffff;
+      --text: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --accent: #1d4ed8;
+      --accent-hover: #1e40af;
+      --input-bg: #f9fafb;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0f172a;
+        --card: #1e293b;
+        --text: #f1f5f9;
+        --muted: #94a3b8;
+        --border: #334155;
+        --accent: #3b82f6;
+        --accent-hover: #2563eb;
+        --input-bg: #0f172a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Segoe UI", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      line-height: 1.5;
+    }
+    .container { max-width: 680px; margin: 0 auto; }
+    h1 { font-size: 20px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+      background: var(--input-bg); border: 1px solid var(--border); color: var(--muted);
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 14px; padding: 16px; margin-bottom: 16px;
+    }
+    .card h2 { font-size: 15px; margin: 0 0 10px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+    input, textarea {
+      width: 100%; font-size: 16px; padding: 10px 12px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--input-bg); color: var(--text);
+      font-family: inherit;
+    }
+    textarea {
+      min-height: 90px; resize: vertical;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
+    }
+    .field { margin-bottom: 12px; }
+    button {
+      font-size: 15px; font-weight: 600; padding: 10px 14px; border-radius: 10px;
+      border: none; cursor: pointer; background: var(--accent); color: #fff;
+    }
+    button:hover { background: var(--accent-hover); }
+    button.secondary {
+      background: transparent; color: var(--text); border: 1px solid var(--border);
+    }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    .small { font-size: 12px; color: var(--muted); }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>🔐 ローカル暗号化ツール <span class="badge">v1.0</span></h1>
+  <div class="small" style="margin-bottom:14px;">
+    外部通信は一切行いません。ブラウザ標準の暗号化（PBKDF2 20万回 + AES-GCM-256）で端末内のみで変換します。
+  </div>
+
+  <div class="card">
+    <h2>🔒 暗号化（元の文字 ＋ パスワード → 暗号トークン）</h2>
+    <div class="field">
+      <label>暗号化したい文字列（GAS URL や API キーなど）</label>
+      <textarea id="plainInput" placeholder="https://script.google.com/macros/s/.../exec"></textarea>
+    </div>
+    <div class="field">
+      <label>パスワード（10文字以上の英数記号推奨）</label>
+      <input type="password" id="encPass" placeholder="パスワードを入力" />
+    </div>
+    <div class="btn-row" style="margin-bottom:12px;">
+      <button onclick="doEncrypt()">暗号化する</button>
+      <button class="secondary" onclick="copyOut('encOutput')">結果をコピー</button>
+    </div>
+    <div class="field" style="margin-bottom:0;">
+      <label>生成された暗号トークン（このまま共有・埋め込み可能）</label>
+      <textarea id="encOutput" readonly placeholder="ENC1:..."></textarea>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🔓 復号テスト（元に戻るか確認）</h2>
+    <div class="field">
+      <label>暗号トークン（ENC1:...）</label>
+      <textarea id="decInput" placeholder="ENC1:..."></textarea>
+    </div>
+    <div class="field">
+      <label>パスワード</label>
+      <input type="password" id="decPass" placeholder="パスワードを入力" />
+    </div>
+    <div class="btn-row" style="margin-bottom:12px;">
+      <button onclick="doDecrypt()">復号する</button>
+      <button class="secondary" onclick="copyOut('decOutput')">結果をコピー</button>
+    </div>
+    <div class="field" style="margin-bottom:0;">
+      <label>復号された文字列</label>
+      <textarea id="decOutput" readonly></textarea>
+    </div>
+  </div>
+</div>
+
+<script>
+const ITERATIONS = 200000;
+
+function toB64Url(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromB64Url(str) {
+  const b64 = str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+async function deriveKey(password, salt, usage) {
+  const enc = new TextEncoder();
+  const baseKey = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt, iterations: ITERATIONS, hash: 'SHA-256' },
+    baseKey,
+    { name: 'AES-GCM', length: 256 },
+    false,
+    [usage]
+  );
+}
+
+async function doEncrypt() {
+  const plain = document.getElementById('plainInput').value.trim();
+  const pass = document.getElementById('encPass').value;
+  if (!plain || !pass) return alert('元の文字列とパスワードを入力してください');
+  if (pass.length < 6) {
+    if (!confirm('パスワードが短めです（10文字以上推奨）。このまま暗号化しますか？')) return;
+  }
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await deriveKey(pass, salt, 'encrypt');
+  const ctBuf = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(plain));
+  const ct = new Uint8Array(ctBuf);
+  const combined = new Uint8Array(salt.length + iv.length + ct.length);
+  combined.set(salt, 0);
+  combined.set(iv, 16);
+  combined.set(ct, 28);
+  const token = 'ENC1:' + toB64Url(combined);
+  document.getElementById('encOutput').value = token;
+  document.getElementById('decInput').value = token;
+}
+
+async function doDecrypt() {
+  const token = document.getElementById('decInput').value.trim();
+  const pass = document.getElementById('decPass').value;
+  if (!token || !pass) return alert('暗号トークンとパスワードを入力してください');
+  try {
+    if (!token.startsWith('ENC1:')) throw new Error('形式が ENC1: ではありません');
+    const raw = fromB64Url(token.slice(5));
+    if (raw.length < 29) throw new Error('トークンが短すぎます');
+    const salt = raw.slice(0, 16);
+    const iv = raw.slice(16, 28);
+    const ct = raw.slice(28);
+    const key = await deriveKey(pass, salt, 'decrypt');
+    const ptBuf = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
+    document.getElementById('decOutput').value = new TextDecoder().decode(ptBuf);
+  } catch (e) {
+    document.getElementById('decOutput').value = '';
+    alert('復号に失敗しました（パスワード違いまたはデータ破損）');
+  }
+}
+
+function copyOut(id) {
+  const val = document.getElementById(id).value;
+  if (!val) return;
+  navigator.clipboard.writeText(val).then(() => alert('コピーしました'));
+}
+</script>
+</body>
+</html>
