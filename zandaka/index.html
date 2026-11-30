@@ -355,7 +355,7 @@
           <div style="margin-top:12px;">
             <div class="field">
               <label>Gemini API キー（端末内のみに保存）</label>
-              <input type="password" id="apiKey" placeholder="AIza..." onchange="saveApiSettings()" />
+              <input type="password" id="apiKey" placeholder="AQ.Ab8... または AIza..." onchange="saveApiSettings()" />
               <div class="small" style="margin-top:4px;">
                 Google AI Studio で無料取得できます。画像はブラウザから直接 Google へ送信されます。
               </div>
@@ -867,6 +867,19 @@ async function handleImages(files) {
           }],
           generationConfig: {
             responseMimeType: 'application/json',
+            responseSchema: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                properties: {
+                  date: { type: 'STRING' },
+                  title: { type: 'STRING' },
+                  amount: { type: 'INTEGER' }
+                },
+                required: ['date', 'title', 'amount']
+              }
+            },
+            maxOutputTokens: 8192,
             temperature: 0
           }
         })
@@ -875,8 +888,22 @@ async function handleImages(files) {
       if (!res.ok) {
         throw new Error(json?.error?.message || `HTTP ${res.status}`);
       }
-      const text = json?.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
-      const arr = JSON.parse(text);
+      const cand = json?.candidates?.[0];
+      const parts = cand?.content?.parts || [];
+      let text = parts.filter(p => !p.thought && typeof p.text === 'string').map(p => p.text).join('').trim();
+      text = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+      let arr;
+      try {
+        arr = JSON.parse(text || '[]');
+      } catch (parseErr) {
+        const lastBrace = text.lastIndexOf('}');
+        if (text.startsWith('[') && lastBrace > 0) {
+          arr = JSON.parse(text.slice(0, lastBrace + 1) + ']');
+        } else {
+          const reason = cand?.finishReason || 'unknown';
+          throw new Error(`${parseErr.message} (reason=${reason}, len=${text.length})`);
+        }
+      }
       if (Array.isArray(arr)) {
         const cleaned = arr.filter(x => x && typeof x.amount === 'number' && x.title)
           .map(x => ({ date: String(x.date || ''), title: String(x.title).trim(), amount: Math.round(x.amount) }));
